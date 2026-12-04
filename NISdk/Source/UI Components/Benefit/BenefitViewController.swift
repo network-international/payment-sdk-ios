@@ -19,7 +19,9 @@ enum BenefitPaymentStatus {
     /// Cancelled on Benefit's own hosted page, after the gateway had already marked this attempt
     /// FAILED. Reported separately from `dismissed` because that attempt is spent, but it is still
     /// the payer backing out rather than a payment outcome, so the SDK returns them to the payment
-    /// page instead of ending the payment.
+    /// page instead of ending the payment. Only reported while the order is still payable (a
+    /// `REATTEMPT_STARTED` payment exists). A cancel that leaves the order closed, such as after
+    /// the last risk-declined attempt, is reported as `failed` so the flow ends on the result page.
     case cancelledOnProvider
     /// Benefit never started: the gateway refused the initiation, or its hosted page never loaded.
     /// Carries why, for the log. The payer never saw Benefit and nothing was recorded against the
@@ -258,7 +260,7 @@ class BenefitViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
                 // decline, so it hands them back to the payment page rather than ending the payment.
                 DispatchQueue.main.async {
                     self.dispatch(self.payerCancelled
-                                  ? .cancelledOnProvider
+                                  ? self.cancelOutcome(order)
                                   : .failed(NIPaymentError(category: .declined,
                                                            message: "Payment \(state.lowercased())",
                                                            paymentMethod: Self.methodName)))
@@ -297,15 +299,15 @@ class BenefitViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
     }
 
     /// Decides what to do once the payer has left Benefit's site. The gateway has already recorded
-    /// the result by this point — it is what redirected us onwards — so an error callback needs no
-    /// confirmation from the order: it can only mean the payer cancelled or the attempt errored, and
-    /// either way they belong back on the payment page with their other options intact. Anything
-    /// else is a real result and is read from the order.
+    /// the result by this point — it is what redirected us onwards. A cancel can only mean the payer
+    /// backed out or the attempt errored. Whether they return to the payment page depends on whether
+    /// the order is still payable (see `cancelOutcome`). Anything else is a real result and is read
+    /// from the order.
     private func resolveAfterLeavingBenefit() {
         guard !didDispatchResult, !didStartPolling else { return }
         if payerCancelled {
-            print("Benefit: payer cancelled on Benefit's page — returning to the payment page")
-            dispatch(.cancelledOnProvider)
+            print("Benefit: payer cancelled on Benefit's page — checking whether the order is still payable")
+            resolveCancelOnProvider()
             return
         }
         print("Benefit: suppressing post-payment redirect, polling order instead")
@@ -349,7 +351,7 @@ class BenefitViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
         }
         if payerCancelled {
             webView.stopLoading()
-            dispatch(.cancelledOnProvider)
+            resolveCancelOnProvider()
             return
         }
         if didReachBenefitHost {
@@ -391,7 +393,7 @@ class BenefitViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
                     self.dispatch(.postAuthReview)
                 case "FAILED", "DECLINED", "CANCELLED", "REVERSED":
                     self.webView.stopLoading()
-                    self.dispatch(.cancelledOnProvider)
+                    self.dispatch(self.cancelOutcome(order))
                 case "", "STARTED":
                     // Nothing attempted against the order yet, so the payer may simply leave.
                     self.webView.stopLoading()
@@ -410,6 +412,65 @@ class BenefitViewController: UIViewController, WKNavigationDelegate, WKUIDelegat
             }
         }
     }
+
+    /// The payer cancelled on Benefit's own page, which the gateway records as a FAILED attempt.
+    /// Whether that hands them back to the payment page depends on whether the order can still be
+    /// paid, so the order is read once before deciding.
+    private func resolveCancelOnProvider() {
+        guard !didDispatchResult, !didStartPolling else { return }
+        // Counts as polling so no other path dispatches while the order is being read.
+        didStartPolling = true
+        showCover()
+        transactionService.getOrder(for: args.orderLink, using: accessToken) { [weak self] data, _, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard error == nil,
+                      let data = data,
+                      let order = try? OrderResponse.decodeFrom(data: data) else {
+                    print("Benefit: could not read the order after a cancel on Benefit's page")
+                    self.dispatch(self.cancelOutcome(nil))
+                    return
+                }
+                let state = order.embeddedData?.payment?.first?.state.uppercased() ?? ""
+                print("Benefit: cancel on Benefit's page, order state=\(state)")
+                switch state {
+                case "AUTHORISED", "PURCHASED", "CAPTURED", "VERIFIED":
+                    self.dispatch(.success)
+                case "POST_AUTH_REVIEW":
+                    self.dispatch(.postAuthReview)
+                default:
+                    self.dispatch(self.cancelOutcome(order))
+                }
+            }
+        }
+    }
+
+    /// The result of a cancel on Benefit's page. The payer goes back to the payment page only if the
+    /// gateway left a payment that can still be paid (it opens a `REATTEMPT_STARTED` payment when
+    /// the outlet allows another attempt). Otherwise, for example once Benefit's last risk-declined
+    /// attempt is used up, the order is closed. Returning to the payment page would then offer
+    /// methods that can no longer succeed, so the flow ends on the result page instead.
+    ///
+    /// If the order cannot be read, the flow ends too. Showing the payment page for an order that
+    /// may be closed is worse than sending the payer to the result page.
+    private func cancelOutcome(_ order: OrderResponse?) -> BenefitPaymentStatus {
+        let payable = order?.embeddedData?.payment?.contains {
+            BenefitViewController.payableStates.contains($0.state.uppercased())
+        } ?? false
+        if payable {
+            return .cancelledOnProvider
+        }
+        print("Benefit: payer cancelled on Benefit's page and the order is closed — ending the payment")
+        return .failed(NIPaymentError(
+            category: .declined,
+            message: "Payment cancelled on Benefit; the order is closed and can no longer be paid",
+            paymentMethod: Self.methodName))
+    }
+
+    /// Payment states that still accept a payment. After a failed attempt, the gateway adds a
+    /// `REATTEMPT_STARTED` payment only when the outlet allows another try. Without one, the order
+    /// is closed.
+    private static let payableStates: Set<String> = ["STARTED", "REATTEMPT_STARTED"]
 
     // MARK: - Cover (hide intermediate redirect pages)
 
