@@ -95,6 +95,8 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
 
     // Gets called after 3ds is performed and a 302 redirect is received from txn service
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        // Only a redirect served by the gateway that started the challenge may complete it.
+        guard isFromTermUrlOrigin(webView.url) else { return }
         if let status = webView.url?.queryParameters?["3ds_status"] as? String {
             os_log("[NISdk] 3DS v1 — challenge redirect received, 3ds_status: %{public}@", log: NISdkLogger.payment, type: .info, status)
             hasClosedWebView = true
@@ -105,6 +107,14 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
             webView.stopLoading()
             self.completionHandler(false)
         }
+    }
+
+    /// True when `url` is https and shares scheme and host with the 3DS term URL.
+    private func isFromTermUrlOrigin(_ url: URL?) -> Bool {
+        guard let url = url, let expected = URL(string: threeDSTermURL) else { return false }
+        return url.scheme?.lowercased() == "https"
+            && expected.scheme?.lowercased() == "https"
+            && url.host?.lowercased() == expected.host?.lowercased()
     }
 
     // Gets called when the 3ds page fails to load
