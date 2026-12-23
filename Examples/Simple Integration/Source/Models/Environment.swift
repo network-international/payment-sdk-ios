@@ -141,6 +141,13 @@ struct Environment: Codable, Identifiable {
         case applePayMerchantId
         case clickToPayMerchantId
     }
+    /// Copy for storage with the API key blanked. The id is kept so the saved selection still matches.
+    func redactedForStorage() -> Environment {
+        Environment(id: id, type: type, nickname: nickname, apiKey: "", outletReference: outletReference, realm: realm,
+                    region: region, currency: currency, orderAction: orderAction, orderType: orderType,
+                    paymentMethods: paymentMethods, applePayMerchantId: applePayMerchantId,
+                    clickToPayMerchantId: clickToPayMerchantId)
+    }
 
     init(type: EnvironmentType, nickname: String = "", apiKey: String, outletReference: String, realm: String, region: Region = .UAE, currency: String = "AED", orderAction: String = "SALE", orderType: String = "", paymentMethods: [String] = [], applePayMerchantId: String = "", clickToPayMerchantId: String = "") {
         self.init(id: UUID().uuidString, type: type, nickname: nickname, apiKey: apiKey,
@@ -271,7 +278,8 @@ struct Environment: Codable, Identifiable {
     
     static func saveEnvironments(environments: [Environment]) {
         let jsonEncoder = JSONEncoder()
-        if let encodedData = try? jsonEncoder.encode(environments) {
+        // Merchant API keys are never written to device storage; they must be re-entered after a restart.
+        if let encodedData = try? jsonEncoder.encode(environments.map { $0.redactedForStorage() }) {
             UserDefaults.standard.set(encodedData, forKey: KEY_SAVED_ENVIRONMENTS)
         } else {
             print("Error encoding environments")
