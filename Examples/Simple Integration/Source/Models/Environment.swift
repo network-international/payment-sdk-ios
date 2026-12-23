@@ -82,6 +82,20 @@ struct Environment: Codable {
         case realm
     }
     
+    /// Copy for storage with the API key blanked. The id is kept so the saved selection still matches.
+    func redactedForStorage() -> Environment {
+        Environment(id: id, type: type, name: name, apiKey: "", outletReference: outletReference, realm: realm)
+    }
+
+    private init(id: String, type: EnvironmentType, name: String, apiKey: String, outletReference: String, realm: String) {
+        self.type = type
+        self.id = id
+        self.name = name
+        self.apiKey = apiKey
+        self.outletReference = outletReference
+        self.realm = realm
+    }
+
     init(type: EnvironmentType, name: String, apiKey: String, outletReference: String, realm: String) {
         self.type = type
         self.id = UUID().uuidString
@@ -157,7 +171,8 @@ struct Environment: Codable {
     
     static func saveEnvironments(environments: [Environment]) {
         let jsonEncoder = JSONEncoder()
-        if let encodedData = try? jsonEncoder.encode(environments) {
+        // Merchant API keys are never written to device storage; they must be re-entered after a restart.
+        if let encodedData = try? jsonEncoder.encode(environments.map { $0.redactedForStorage() }) {
             UserDefaults.standard.set(encodedData, forKey: KEY_SAVED_ENVIRONMENTS)
         } else {
             print("Error encoding environments")
