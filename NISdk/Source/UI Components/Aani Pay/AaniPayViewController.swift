@@ -13,7 +13,9 @@ class AaniPayViewController: UIViewController {
     
     private let aaniPayArgs: AaniPayArgs
     private let onCompletion: (AaniPaymentStatus) -> Void?
-    
+    private var viewModel: AaniViewModel?
+    private var hasFinished = false
+
     init(aaniPayArgs: AaniPayArgs, onCompletion: @escaping (AaniPaymentStatus) -> Void?) {
         self.onCompletion = onCompletion
         self.aaniPayArgs = aaniPayArgs
@@ -28,12 +30,14 @@ class AaniPayViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = NISdk.sharedInstance.niSdkColors.payPageBackgroundColor
         setupCancelButton()
-        let child = UIHostingController(rootView: AaniPayView(viewModel: AaniViewModel(aaniPayArgs: aaniPayArgs, onCompletion: { status in
+        let model = AaniViewModel(aaniPayArgs: aaniPayArgs, onCompletion: { status in
             self.finish(with: status)
-            
+
         }, onPaymentProcessing: { status in
             self.updateCancelButtonWith(status: status)
-        })))
+        })
+        self.viewModel = model
+        let child = UIHostingController(rootView: AaniPayView(viewModel: model))
         
         addChild(child)
         view.addSubview(child.view)
@@ -62,11 +66,15 @@ class AaniPayViewController: UIViewController {
     }
     
     private func finish(with status: AaniPaymentStatus) {
+        guard !hasFinished else { return }
+        hasFinished = true
         self.dismiss(animated: true)
         self.onCompletion(status)
     }
     
     @objc func cancelAction() {
+        // Stop polling first so a result arriving after cancel cannot report a second outcome.
+        viewModel?.cancelPayment()
         finish(with: .cancelled)
     }
 }
