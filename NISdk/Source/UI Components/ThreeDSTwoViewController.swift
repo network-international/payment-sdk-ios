@@ -222,7 +222,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             // Adding this check to prevent multiple requests
             if(!hasInitialisedRequest) {
                 hasInitialisedRequest = true
-                os_log("[NISdk] 3DS v2 — fingerprint phase: loading method URL: %{public}@", log: NISdkLogger.payment, type: .info, threeDSMethodURL)
+                os_log("[NISdk] 3DS v2 — fingerprint phase: loading method URL: %{public}@", log: NISdkLogger.payment, type: .info, maskedAcsUrl(threeDSMethodURL))
                 var request = URLRequest(url: url)
                 request.addValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
                 request.httpMethod = "POST"
@@ -584,7 +584,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     func postAuthentications(threeDSAuthenticationsRequest: ThreeDSAuthenticationsRequest, authenticationsUrl: String) {
-        os_log("[NISdk] 3DS v2 — postAuthentications → %{public}@", log: NISdkLogger.payment, type: .info, authenticationsUrl)
+        os_log("[NISdk] 3DS v2 — postAuthentications → %{public}@", log: NISdkLogger.payment, type: .info, maskedAcsUrl(authenticationsUrl))
         self.transactionService.postThreeDSAuthentications(
             for: self.paymentResponse,
             with: threeDSAuthenticationsRequest,
@@ -671,7 +671,7 @@ extension ThreeDSTwoViewController {
 
         let slug = "/api/outlets/\(outletRef)/orders/\(orderRef)/payments/\(cleanPaymentRef)/3ds2/requester-ip"
         let ipUrl = "https://\(urlHost)\(slug)"
-        os_log("[NISdk] 3DS v2 — requester-ip URL resolved: %{public}@", log: NISdkLogger.payment, type: .info, ipUrl)
+        os_log("[NISdk] 3DS v2 — requester-ip URL resolved: %{public}@", log: NISdkLogger.payment, type: .info, maskedAcsUrl(ipUrl))
         return ipUrl
     }
 

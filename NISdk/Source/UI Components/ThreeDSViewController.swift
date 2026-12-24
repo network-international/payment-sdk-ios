@@ -64,7 +64,7 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
         // Adding this check to prevent multiple requests
         if(!hasInitialisedRequest) {
             hasInitialisedRequest = true
-            os_log("[NISdk] 3DS v1 — loading ACS URL: %{public}@", log: NISdkLogger.payment, type: .info, acsUrl)
+            os_log("[NISdk] 3DS v1 — loading ACS URL: %{public}@", log: NISdkLogger.payment, type: .info, redactedUrlForLog(acsUrl))
             var request = URLRequest(url: URL(string: acsUrl)!)
             request.addValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpMethod = "POST"
@@ -73,6 +73,14 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
             webView.load(request)
             showActivityIndicator()
         }
+    }
+
+    // Scheme and host only. The path and query carry challenge tokens and must not be logged.
+    private func redactedUrlForLog(_ urlString: String) -> String {
+        guard let components = URLComponents(string: urlString), let host = components.host else {
+            return "<redacted>"
+        }
+        return "\(components.scheme ?? "https")://\(host)/<redacted>"
     }
 
     private func showActivityIndicator() {
