@@ -179,9 +179,10 @@ class PaymentViewController: UIViewController {
 
     private func authorizePayment() {
         os_log("[NISdk] authorizePayment — starting", log: NISdkLogger.auth, type: .info)
+        // The authorization code is a credential: log whether it is present, never its value.
         os_log("[NISdk] authorizePayment — authCode: %{public}@, paymentAuthLink: %{public}@, orderLink: %{public}@, payPageLink: %{public}@",
                log: NISdkLogger.auth, type: .debug,
-               order.getAuthCode() ?? "nil",
+               order.getAuthCode() == nil ? "missing" : "present",
                order.orderLinks?.paymentAuthorizationLink ?? "nil",
                order.orderLinks?.orderLink ?? "nil",
                order.orderLinks?.payPageLink ?? "nil")
