@@ -467,6 +467,27 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             self.completeOnce(withSDKError: true)
             return
         }
+        // Inputs for the requester-IP and notification URLs. A missing value fails the
+        // challenge through the normal error path instead of trapping.
+        guard let outletId = paymentResponse.outletId,
+              let orderRef = paymentResponse.orderReference,
+              let paymentRef = paymentResponse._id else {
+            os_log("[NISdk] 3DS v2 — missing order references, aborting", log: NISdkLogger.payment, type: .error)
+            self.completeOnce(withSDKError: true)
+            return
+        }
+        let notificationUrl: String
+        if let configuredUrl = paymentResponse.threeDSMethodNotificationURL {
+            notificationUrl = configuredUrl
+        } else if let paymentLink = paymentResponse.paymentLinks?.paymentLink {
+            let notificationUrlPath = "/api/outlets/\(outletId)/orders/\(orderRef)" +
+                "/payments/\(paymentResponse.reference)/3ds2/method/notification"
+            notificationUrl = getNotificationUrl(stringVal: authenticationsUrl, slug: notificationUrlPath, paymentLink: paymentLink)
+        } else {
+            os_log("[NISdk] 3DS v2 — missing notification URL inputs, aborting", log: NISdkLogger.payment, type: .error)
+            self.completeOnce(withSDKError: true)
+            return
+        }
         let browserDataJS = "browserLanguage: window.navigator.language," +
         "browserJavaEnabled: window.navigator.javaEnabled ? window.navigator.javaEnabled() : false," +
         "browserColorDepth: window.screen.colorDepth.toString()," +
@@ -498,23 +519,15 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
                     self.completeOnce(withSDKError: true)
                     return
                 }
-                var notificationUrl = self.paymentResponse.threeDSMethodNotificationURL
-
                 self.transactionService.getPayerIp(with: self.getIpUrl(
-                    stringVal: self.paymentResponse.paymentLinks!.threeDSTwoAuthenticationURL!,
-                    outletRef: self.paymentResponse.outletId!,
-                    orderRef: self.paymentResponse.orderReference!,
-                    paymentRef: self.paymentResponse._id!,
+                    stringVal: authenticationsUrl,
+                    outletRef: outletId,
+                    orderRef: orderRef,
+                    paymentRef: paymentRef,
                     paypageLink: self.paypageLink),
                                                    using: self.accessToken,
                                                    on: { payerIPData, _, _ in
 
-                    if (notificationUrl == nil) {
-                        let authUrl = self.paymentResponse.paymentLinks!.threeDSTwoAuthenticationURL!
-                        let notificationUrlPath = "/api/outlets/\(self.paymentResponse.outletId!)/orders/\(self.paymentResponse.orderReference!)" +
-                                                                      "/payments/\(self.paymentResponse.reference)/3ds2/method/notification"
-                        notificationUrl = self.getNotificationUrl(stringVal: authenticationsUrl, slug: notificationUrlPath, paymentLink: (self.paymentResponse.paymentLinks?.paymentLink)!)
-                    }
                     // The payer IP is one field of the 3DS2 browser info and does not
                     // authorise anything, so a failed lookup must not fail the payment
                     // — it degrades to a placeholder, as the Android SDK does.
@@ -538,7 +551,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
                     let threeDSAuthenticationsRequest = ThreeDSAuthenticationsRequest()
                         .with(threeDSCompInd: threeDSCompInd)
                         .with(browserInfo: browserInfo)
-                        .with(notificationUrl: notificationUrl!)
+                        .with(notificationUrl: notificationUrl)
                     self.postAuthentications(
                         threeDSAuthenticationsRequest: threeDSAuthenticationsRequest,
                         authenticationsUrl: authenticationsUrl)
