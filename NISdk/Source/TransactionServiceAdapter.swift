@@ -33,8 +33,8 @@ import PassKit
                         return false
                     }
                     if(paymentTokenHeader.count > 0) {
-                        if let setCookieValue = paymentTokenHeader["Set-Cookie"] as? String {
-                            let tokens = TokenUtils.extractTokens(headerValue: setCookieValue, tokenPatterns: ["payment-token", "access-token"])
+                        if let setCookieValue = paymentTokenHeader["Set-Cookie"] as? String,
+                           let tokens = TokenUtils.extractTokens(headerValue: setCookieValue, tokenPatterns: ["payment-token", "access-token"]) {
                             os_log("[NISdk] authorizePayment — tokens received: payment-token=%{public}@, access-token=%{public}@",
                                    log: NISdkLogger.auth, type: .debug,
                                    tokens["payment-token"] != nil ? "present" : "missing",

@@ -9,7 +9,8 @@
 import Foundation
 
 class TokenUtils {
-    static func extractTokens(headerValue: String, tokenPatterns: [String]) -> [String:String] {
+    /// Returns nil when any required token is absent or has no value, so callers can fail explicitly.
+    static func extractTokens(headerValue: String, tokenPatterns: [String]) -> [String:String]? {
         let tokens: [String] = headerValue.components(separatedBy: ",") // Get the two top level token strings
         var tokenSubComponents: [String] = []
         for tokenComponent in tokens { // Get all substrings within a token field
@@ -17,8 +18,14 @@ class TokenUtils {
         }
         var requiredTokens: [String:String] = [:]
         for tokenPattern in tokenPatterns {
-            let tokenValue: String = tokenSubComponents.filter { $0.contains(tokenPattern) }[0]
-            requiredTokens[tokenPattern] = tokenValue.components(separatedBy: "\(tokenPattern)=")[1]
+            guard let tokenField = tokenSubComponents.first(where: { $0.contains(tokenPattern) }) else {
+                return nil
+            }
+            let parts = tokenField.components(separatedBy: "\(tokenPattern)=")
+            guard parts.count >= 2, !parts[1].isEmpty else {
+                return nil
+            }
+            requiredTokens[tokenPattern] = parts[1]
         }
         return requiredTokens
     }
