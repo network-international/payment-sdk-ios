@@ -80,6 +80,8 @@ class ApiService {
                     completion(.failure(error))
                 }
             }
+        } else {
+            completion(.failure(NSError(domain: "No environment selected", code: -1, userInfo: nil)))
         }
     }
 
@@ -122,6 +124,8 @@ class ApiService {
                     completion(.failure(error))
                 }
             }
+        } else {
+            completion(.failure(NSError(domain: "No environment selected", code: -1, userInfo: nil)))
         }
     }
 
