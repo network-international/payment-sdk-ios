@@ -146,7 +146,8 @@ public typealias RawValue = String
         case "ThreeDSFailed":
             self = .ThreeDSFailed
         default:
-            self = .ThreeDSSuccess
+            // Unknown values are not a success. Callers must handle nil.
+            return nil
         }
     }
 
