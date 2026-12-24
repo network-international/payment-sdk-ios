@@ -264,10 +264,8 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             challengeRendered = true
             challengeLoadTimer?.invalidate()
         }
-        if let url = webView.url?.absoluteString {
-            if(url.contains("/3ds2/method/notification")) {
-                handleThreeDSTwoStageCompletion()
-            }
+        if isMethodNotificationUrl(webView.url) {
+            handleThreeDSTwoStageCompletion()
         }
     }
 
@@ -359,10 +357,8 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     // Gets called after 3ds is performed and a 302 redirect is received from txn service
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
-        if let url = webView.url?.absoluteString {
-            if(url.contains("/3ds2/method/notification")) {
-                handleThreeDSTwoStageCompletion()
-            }
+        if isMethodNotificationUrl(webView.url) {
+            handleThreeDSTwoStageCompletion()
         }
     }
 
@@ -370,12 +366,10 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
 
-        if let url = navigationResponse.response.url?.absoluteString {
-            if url.contains("/3ds2/method/notification") {
-                decisionHandler(.cancel)
-                handleThreeDSTwoStageCompletion()
-                return
-            }
+        if isMethodNotificationUrl(navigationResponse.response.url) {
+            decisionHandler(.cancel)
+            handleThreeDSTwoStageCompletion()
+            return
         }
 
         decisionHandler(.allow)
@@ -434,6 +428,20 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
         }
 
         decisionHandler(.allow, preferences)
+    }
+
+    /// True only when `url` is this payment's 3DS2 method notification endpoint: same scheme,
+    /// host and path as the notification URL in the payment response. A substring match would
+    /// let any page whose URL merely contains the path complete a stage.
+    private func isMethodNotificationUrl(_ url: URL?) -> Bool {
+        guard let url = url,
+              let expectedString = paymentResponse.threeDSMethodNotificationURL,
+              let expected = URL(string: expectedString) else {
+            return false
+        }
+        return url.scheme?.lowercased() == expected.scheme?.lowercased()
+            && url.host?.lowercased() == expected.host?.lowercased()
+            && url.path == expected.path
     }
 
     func handleThreeDSTwoStageCompletion() {
