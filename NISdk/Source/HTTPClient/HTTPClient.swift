@@ -70,16 +70,28 @@ public class HTTPClient {
         return self
     }
 
+    /// Log-safe form of a request URL: host plus a path whose ID-like segments are replaced.
+    /// The query string (tokens, payer IP and similar parameters) is never included.
+    static func logSafeTarget(_ url: URL?) -> String {
+        guard let url = url, let host = url.host else { return "<unknown>" }
+        let segments = url.path.split(separator: "/").map { segment -> String in
+            let text = String(segment)
+            let looksLikeId = text.count > 16 || text.contains(where: { $0.isNumber })
+            return looksLikeId ? ":id" : text
+        }
+        return host + "/" + segments.joined(separator: "/")
+    }
+
     public func makeRequest(with completionHandler: @escaping (HttpResponseCallback)) {
         let method = request.httpMethod ?? "GET"
-        let urlString = request.url?.absoluteString ?? "unknown"
-        os_log("[NISdk] --> %{public}@ %{public}@", log: NISdkLogger.network, type: .debug, method, urlString)
+        let target = HTTPClient.logSafeTarget(request.url)
+        os_log("[NISdk] --> %{public}@ %{public}@", log: NISdkLogger.network, type: .debug, method, target)
         let task = session.dataTask(with: self.request as URLRequest) { data, response, error in
             if let error = error {
-                os_log("[NISdk] <-- %{public}@ %{public}@ ERROR: %{public}@", log: NISdkLogger.network, type: .error, method, urlString, error.localizedDescription)
+                os_log("[NISdk] <-- %{public}@ %{public}@ ERROR: %{public}@", log: NISdkLogger.network, type: .error, method, target, error.localizedDescription)
             } else if let http = response as? HTTPURLResponse {
                 let corrId = http.allHeaderFields.first(where: { ($0.key as? String)?.lowercased() == "x-correlation-id" })?.value as? String ?? ""
-                os_log("[NISdk] <-- %{public}@ %{public}@ %d X-Correlation-Id: %{public}@", log: NISdkLogger.network, type: .debug, method, urlString, http.statusCode, corrId)
+                os_log("[NISdk] <-- %{public}@ %{public}@ %d X-Correlation-Id: %{public}@", log: NISdkLogger.network, type: .debug, method, target, http.statusCode, corrId)
             }
             completionHandler(data, response, error)
         }
