@@ -195,16 +195,10 @@ struct VisaHeaderView: View {
     }
     
     func getMaskedCardNumber(cardNumber: String) -> String {
-        var maskedCardNumber = ""
-        if !cardNumber.isEmpty {
-            let startIndex = cardNumber.index(cardNumber.startIndex, offsetBy: 6)
-            let endIndex = cardNumber.index(startIndex, offsetBy: 6)
-            let replacement = String(repeating: "*", count: 6)
-            
-            maskedCardNumber = cardNumber.replacingCharacters(in: startIndex..<endIndex, with: replacement)
-                .replacingOccurrences(of: "....", with: "$0 ", options: .regularExpression)
-        }
-        return maskedCardNumber
+        // Same rule as the card preview: at most the first 6 and last 4 digits are visible.
+        // Length is checked inside the helper, so short or long input cannot index out of range.
+        return Pan.maskedForDisplay(cardNumber)
+            .replacingOccurrences(of: "....", with: "$0 ", options: .regularExpression)
     }
 }
 
