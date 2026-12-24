@@ -41,8 +41,8 @@ class Pan {
     func notifyPanChange() {
         var userInfo: [String: Any] = [:]
         let isValid = self.validate()
-        if let value = self.value {
-            userInfo["value"] = value
+        // The PAN itself is not placed in userInfo. Observers read it from `object` (this Pan).
+        if self.value != nil {
             userInfo["isValid"] = isValid
             userInfo["cardProvider"] = self.cardProvider
             NotificationCenter.default.post(name: .didChangePan,

@@ -17,11 +17,11 @@ class Cvv {
     var length: Int = CVVLengths.normal
     var value: String? {
         didSet {
-            if let value = self.value {
+            if self.value != nil {
                 let isValid = self.validate()
                 NotificationCenter.default.post(name: .didChangeCVV,
                                                 object: self,
-                                                userInfo: ["value": value, "isValid": isValid])
+                                                userInfo: ["isValid": isValid])
             }
         }
     }

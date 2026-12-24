@@ -111,7 +111,8 @@ class CardPreviewController: UIViewController {
     
     @objc func didChangePan(_ notification: Notification) {
         if let data = notification.userInfo {
-            let pan = data["value"] as? String ?? ""
+            // The PAN is read from the posting Pan object, not from the notification payload.
+            let pan = (notification.object as? Pan)?.value ?? ""
             if (pan).isEmpty {
                 panLabel.text = defaultPanText
             } else {
