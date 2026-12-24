@@ -453,6 +453,18 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
             transactionService.postThreeDSTwoChallengeResponse(for: paymentResponse, using: threeDSTwoChallengeResponseURL) {
                 data, response, error in
+                // A transport error or a non-2xx answer means the challenge result was not recorded.
+                // Report it as an SDK failure instead of a normal completion.
+                if let error = error {
+                    os_log("[NISdk] 3DS v2 — challenge response transport error: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
+                    self.completeOnce(withSDKError: true)
+                    return
+                }
+                guard response?.isSuccess() == true else {
+                    os_log("[NISdk] 3DS v2 — challenge response was not successful", log: NISdkLogger.payment, type: .error)
+                    self.completeOnce(withSDKError: true)
+                    return
+                }
                 os_log("[NISdk] 3DS v2 — challenge response posted", log: NISdkLogger.payment, type: .info)
                 self.completeOnce(withSDKError: false)
             }
