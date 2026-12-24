@@ -26,14 +26,19 @@ import Foundation
     
     public var threeDSMethodNotificationURL: String? {
         get {
-            if let uriStr = threeDSTwoConfig?.threeDSMethodURL,
-               let uri = URL(string: uriStr) {
-               let authUrl = self.paymentLinks!.threeDSTwoAuthenticationURL!
-               let notificationPath = "/api/outlets/\(outletId!)/orders/\(orderReference!)" +
-                                                      "/payments/\(reference)/3ds2/method/notification"
-                return getNotificationUrl(stringVal: authUrl, slug: notificationPath, paymentLink: (paymentLinks?.paymentLink)!)
+            // Returns nil instead of trapping when any input is missing. Callers treat nil as
+            // "no fingerprint phase" and use their own fallback.
+            guard let uriStr = threeDSTwoConfig?.threeDSMethodURL,
+                  URL(string: uriStr) != nil,
+                  let authUrl = paymentLinks?.threeDSTwoAuthenticationURL,
+                  let paymentLink = paymentLinks?.paymentLink,
+                  let outletId = outletId,
+                  let orderReference = orderReference else {
+                return nil
             }
-            return nil
+            let notificationPath = "/api/outlets/\(outletId)/orders/\(orderReference)" +
+                                   "/payments/\(reference)/3ds2/method/notification"
+            return getNotificationUrl(stringVal: authUrl, slug: notificationPath, paymentLink: paymentLink)
         }
     }
     
