@@ -387,6 +387,10 @@ class PaymentViewController: UIViewController {
                                 os_log("[NISdk] makeApplePayment — failed to decode payment response: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
                                 completion(PKPaymentAuthorizationResult(status: .failure, errors: nil), nil)
                             }
+                        } else {
+                            // No body (transport error or empty response): still complete the sheet.
+                            os_log("[NISdk] makeApplePayment — no response data", log: NISdkLogger.payment, type: .error)
+                            completion(PKPaymentAuthorizationResult(status: .failure, errors: nil), nil)
                         }
                     })
                 } else {
@@ -441,6 +445,9 @@ class PaymentViewController: UIViewController {
                     os_log("[NISdk] makeCardPayment — failed to decode payment response: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
                     self.handlePaymentResponse(nil)
                 }
+            } else {
+                os_log("[NISdk] makeCardPayment — no response data", log: NISdkLogger.payment, type: .error)
+                self.handlePaymentResponse(nil)
             }
         })
     }
