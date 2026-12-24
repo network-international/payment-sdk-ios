@@ -64,7 +64,7 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
         // Adding this check to prevent multiple requests
         if(!hasInitialisedRequest) {
             hasInitialisedRequest = true
-            os_log("[NISdk] 3DS v1 — loading ACS URL: %{public}@", log: NISdkLogger.payment, type: .info, acsUrl)
+            os_log("[NISdk] 3DS v1 — loading ACS URL: %{public}@", log: NISdkLogger.payment, type: .info, redactedUrlForLog(acsUrl))
             var request = URLRequest(url: URL(string: acsUrl)!)
             request.addValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpMethod = "POST"
@@ -73,6 +73,14 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
             webView.load(request)
             showActivityIndicator()
         }
+    }
+
+    // Scheme and host only. The path and query carry challenge tokens and must not be logged.
+    private func redactedUrlForLog(_ urlString: String) -> String {
+        guard let components = URLComponents(string: urlString), let host = components.host else {
+            return "<redacted>"
+        }
+        return "\(components.scheme ?? "https")://\(host)/<redacted>"
     }
 
     private func showActivityIndicator() {
@@ -114,12 +122,13 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
         }
     }
 
-    /// True when `url` is https and shares scheme and host with the 3DS term URL.
+    /// True when `url` is https and matches the 3DS term URL on scheme, host and path.
     private func isFromTermUrlOrigin(_ url: URL?) -> Bool {
         guard let url = url, let expected = URL(string: threeDSTermURL) else { return false }
         return url.scheme?.lowercased() == "https"
             && expected.scheme?.lowercased() == "https"
             && url.host?.lowercased() == expected.host?.lowercased()
+            && url.path == expected.path
     }
 
     // Gets called when the 3ds page fails to load

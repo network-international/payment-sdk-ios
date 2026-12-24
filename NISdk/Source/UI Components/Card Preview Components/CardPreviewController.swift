@@ -111,11 +111,13 @@ class CardPreviewController: UIViewController {
     
     @objc func didChangePan(_ notification: Notification) {
         if let data = notification.userInfo {
-            let pan = data["value"] as? String ?? ""
+            // The PAN is read from the posting Pan object, not from the notification payload.
+            let pan = (notification.object as? Pan)?.value ?? ""
             if (pan).isEmpty {
                 panLabel.text = defaultPanText
             } else {
-                let newPan = pan.removeWhitespace().inserting(separator: " ", every: 4)
+                // Preview only: the stored PAN is unchanged. Show at most the first 6 and last 4 digits.
+                let newPan = Pan.maskedForDisplay(pan).inserting(separator: " ", every: 4)
                 panLabel.text = newPan
             }
             if var cardProvider = data["cardProvider"] as? CardProvider {

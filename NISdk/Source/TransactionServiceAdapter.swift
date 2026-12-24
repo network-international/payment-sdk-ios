@@ -12,6 +12,17 @@ import PassKit
 
 @objc final class TransactionServiceAdapter: NSObject, TransactionService {
 
+    // Sends the request, or completes with an error when the URL could not be built, so
+    // every caller's completion runs exactly once.
+    private func perform(_ client: HTTPClient?, on completion: @escaping HttpResponseCallback) {
+        guard let client = client else {
+            os_log("[NISdk] HTTP request not sent — invalid URL", log: NISdkLogger.network, type: .error)
+            completion(nil, nil, HTTPClientErrors.missingUrl)
+            return
+        }
+        client.makeRequest(with: completion)
+    }
+
     // Use this to fetch token
     func authorizePayment(for authCode: String,
                                  using authorizationLink: String,
@@ -20,7 +31,11 @@ import PassKit
         let authorizationRequestHeaders = ["Accept": "application/vnd.ni-payment.v2+json",
                                            "Media-Type": "application/x-www-form-urlencoded",
                                            "Content-Type": "application/x-www-form-urlencoded"]
-        HTTPClient(url: authorizationLink)?
+        guard let client = HTTPClient(url: authorizationLink) else {
+            completion([:])
+            return
+        }
+        client
             .withMethod(method: "POST")
             .withHeaders(headers: authorizationRequestHeaders)
             .withBodyData(data: "code=\(authCode)")
@@ -33,8 +48,8 @@ import PassKit
                         return false
                     }
                     if(paymentTokenHeader.count > 0) {
-                        if let setCookieValue = paymentTokenHeader["Set-Cookie"] as? String {
-                            let tokens = TokenUtils.extractTokens(headerValue: setCookieValue, tokenPatterns: ["payment-token", "access-token"])
+                        if let setCookieValue = paymentTokenHeader["Set-Cookie"] as? String,
+                           let tokens = TokenUtils.extractTokens(headerValue: setCookieValue, tokenPatterns: ["payment-token", "access-token"]) {
                             os_log("[NISdk] authorizePayment — tokens received: payment-token=%{public}@, access-token=%{public}@",
                                    log: NISdkLogger.auth, type: .debug,
                                    tokens["payment-token"] != nil ? "present" : "missing",
@@ -44,6 +59,9 @@ import PassKit
                         }
                     }
                     os_log("[NISdk] authorizePayment — no payment token in response headers", log: NISdkLogger.auth, type: .error)
+                    completion([:])
+                } else {
+                    os_log("[NISdk] authorizePayment — no response headers", log: NISdkLogger.auth, type: .error)
                     completion([:])
                 }
             })
@@ -56,10 +74,10 @@ import PassKit
         os_log("[NISdk] getOrder — link: %{public}@", log: NISdkLogger.payment, type: .debug, orderLink)
         let orderRequestHeaders = ["Authorization": "Bearer \(accessToken)", "Content-Type": "application/vnd.ni-payment.v2+json"]
 
-        HTTPClient(url: orderLink)?
+        perform(HTTPClient(url: orderLink)?
             .withMethod(method: "GET")
-            .withHeaders(headers: orderRequestHeaders)
-            .makeRequest(with: completion)
+            .withHeaders(headers: orderRequestHeaders),
+            on: completion)
     }
 
     // Use this to make payment against an order
@@ -72,13 +90,16 @@ import PassKit
                                      "Content-Type": "application/vnd.ni-payment.v2+json"]
 
         let paymentData = try! JSONEncoder().encode(paymentInfo)
-        if let paymentLink = order.embeddedData?.payment?[0].paymentLinks?.cardPaymentLink {
-            HTTPClient(url: paymentLink)?
-                .withMethod(method: "PUT")
-                .withHeaders(headers: paymentRequestHeaders)
-                .withBodyData(data: paymentData)
-                .makeRequest(with: completion)
+        guard let paymentLink = order.embeddedData?.payment?.first?.paymentLinks?.cardPaymentLink else {
+            os_log("[NISdk] makePayment — no card payment link on order", log: NISdkLogger.payment, type: .error)
+            completion(nil, nil, HTTPClientErrors.missingUrl)
+            return
         }
+        perform(HTTPClient(url: paymentLink)?
+            .withMethod(method: "PUT")
+            .withHeaders(headers: paymentRequestHeaders)
+            .withBodyData(data: paymentData),
+            on: completion)
     }
 
     // Use this to post apple pay response to transaction service
@@ -96,13 +117,13 @@ import PassKit
             queryParams = ["payer_ip": payerIp]
         }
 
-        if let applePayLink = order.embeddedData?.payment?[0].paymentLinks?.applePayLink {
-            HTTPClient(url: applePayLink)?
+        if let applePayLink = order.embeddedData?.payment?.first?.paymentLinks?.applePayLink {
+            perform(HTTPClient(url: applePayLink)?
                 .withMethod(method: "PUT")
                 .withHeaders(headers: paymentRequestHeaders)
                 .withQueryParams(queries: queryParams)
-                .withBodyData(data: applePayPaymentResponse.token.paymentData)
-                .makeRequest(with: completion)
+                .withBodyData(data: applePayPaymentResponse.token.paymentData),
+                on: completion)
         } else {
             completion(nil, nil, nil)
         }
@@ -120,11 +141,11 @@ import PassKit
 
         if let authenticationsLink = paymentResponse.paymentLinks?.threeDSTwoAuthenticationURL {
             os_log("[NISdk] postThreeDSAuthentications — link: %{public}@", log: NISdkLogger.payment, type: .debug, authenticationsLink)
-            HTTPClient(url: authenticationsLink)?
+            perform(HTTPClient(url: authenticationsLink)?
                 .withMethod(method: "POST")
                 .withHeaders(headers: authRequestHeaders)
-                .withBodyData(data: threeDSAuthData)
-                .makeRequest(with: completion)
+                .withBodyData(data: threeDSAuthData),
+                on: completion)
         } else {
             os_log("[NISdk] postThreeDSAuthentications — no 3DS authentication link found", log: NISdkLogger.payment, type: .error)
             completion(nil, nil, nil)
@@ -139,10 +160,10 @@ import PassKit
 
         if let authenticationsLink = paymentResponse.paymentLinks?.threeDSTwoChallengeResponseURL {
             os_log("[NISdk] postThreeDSTwoChallengeResponse — link: %{public}@", log: NISdkLogger.payment, type: .debug, authenticationsLink)
-            HTTPClient(url: authenticationsLink)?
+            perform(HTTPClient(url: authenticationsLink)?
                 .withMethod(method: "POST")
-                .withHeaders(headers: authRequestHeaders)
-                .makeRequest(with: completion)
+                .withHeaders(headers: authRequestHeaders),
+                on: completion)
         } else {
             os_log("[NISdk] postThreeDSTwoChallengeResponse — no 3DS challenge response link found", log: NISdkLogger.payment, type: .error)
             completion(nil, nil, nil)
@@ -153,16 +174,16 @@ import PassKit
         let headers = ["Authorization": "Bearer \(paymentToken)",
             "Content-Type": "application/vnd.ni-payment.v2+json"]
 
-        HTTPClient(url: url)?
+        perform(HTTPClient(url: url)?
             .withMethod(method: "GET")
-            .withHeaders(headers: headers)
-            .makeRequest(with: completion)
+            .withHeaders(headers: headers),
+            on: completion)
     }
 
     func getPayerIp(with url: String, on completion: @escaping (HttpResponseCallback)) {
-        HTTPClient(url: url)?
-            .withMethod(method: "GET")
-            .makeRequest(with: completion)
+        perform(HTTPClient(url: url)?
+            .withMethod(method: "GET"),
+            on: completion)
     }
 
     func doSavedCardPayment(for url: String, with savedCardInfo: SavedCardRequest, using accessToken:String, on completion: @escaping(HttpResponseCallback)) {
@@ -173,11 +194,11 @@ import PassKit
                                            "Authorization": "payment \(accessToken)"]
 
         let data = try! JSONEncoder().encode(savedCardInfo)
-        HTTPClient(url: url)?
+        perform(HTTPClient(url: url)?
             .withMethod(method: "PUT")
             .withHeaders(headers: authorizationRequestHeaders)
-            .withBodyData(data: data)
-            .makeRequest(with: completion)
+            .withBodyData(data: data),
+            on: completion)
     }
 
     func getVisaPlans(with url: String, using accessToken: String, cardToken: String?, cardNumber: String?, on completion: @escaping (HttpResponseCallback)) {
@@ -185,11 +206,11 @@ import PassKit
                                            "Content-Type": "application/vnd.ni-payment.v2+json",
                                            "Authorization": "Bearer \(accessToken)"]
         let data = try! JSONEncoder().encode(VisaEligibilityRequets(cardToken: cardToken, pan: cardNumber))
-        HTTPClient(url: "\(url)/vis/eligibility-check")?
+        perform(HTTPClient(url: "\(url)/vis/eligibility-check")?
             .withMethod(method: "POST")
             .withHeaders(headers: authorizationRequestHeaders)
-            .withBodyData(data: data)
-            .makeRequest(with: completion)
+            .withBodyData(data: data),
+            on: completion)
     }
 
     func partialAuth(with url: String,
@@ -198,10 +219,10 @@ import PassKit
         let authorizationRequestHeaders = ["Accept": "application/vnd.ni-payment.v2+json",
                                            "Content-Type": "application/vnd.ni-payment.v2+json",
                                            "Authorization": "Bearer \(accessToken)"]
-        HTTPClient(url: url)?
+        perform(HTTPClient(url: url)?
             .withMethod(method: "PUT")
-            .withHeaders(headers: authorizationRequestHeaders)
-            .makeRequest(with: completion)
+            .withHeaders(headers: authorizationRequestHeaders),
+            on: completion)
     }
 
     func aaniPayment(for url: String, with aaniRequest: AaniPayRequest, using accessToken: String, on completion: @escaping (HttpResponseCallback)) {
@@ -209,20 +230,20 @@ import PassKit
         let authorizationRequestHeaders = ["Content-Type": "application/vnd.ni-payment.v2+json",
                                            "Authorization": "Bearer \(accessToken)"]
         let data = try! JSONEncoder().encode(aaniRequest)
-        HTTPClient(url: url)?
+        perform(HTTPClient(url: url)?
             .withMethod(method: "POST")
             .withBodyData(data: data)
-            .withHeaders(headers: authorizationRequestHeaders)
-            .makeRequest(with: completion)
+            .withHeaders(headers: authorizationRequestHeaders),
+            on: completion)
     }
 
     func aaniPaymentPooling(with url: String, using accessToken: String, on completion: @escaping (HttpResponseCallback)) {
         os_log("[NISdk] aaniPaymentPolling — url: %{public}@", log: NISdkLogger.aani, type: .debug, url)
         let authorizationRequestHeaders = ["Content-Type": "application/vnd.ni-payment.v2+json",
                                            "Authorization": "Bearer \(accessToken)"]
-        HTTPClient(url: url)?
+        perform(HTTPClient(url: url)?
             .withMethod(method: "GET")
-            .withHeaders(headers: authorizationRequestHeaders)
-            .makeRequest(with: completion)
+            .withHeaders(headers: authorizationRequestHeaders),
+            on: completion)
     }
 }

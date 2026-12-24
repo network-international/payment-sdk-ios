@@ -24,6 +24,8 @@ class AaniViewModel: ObservableObject {
     private let onPaymentProcessing: (Bool) -> Void
     private var remainingTime: Int = 300
     private var timer: AnyCancellable?
+    // Set once the flow has ended (result reported or cancelled). Later callbacks are ignored.
+    private var isFinished = false
 
     init(
         aaniPayArgs: AaniPayArgs,
@@ -84,7 +86,7 @@ class AaniViewModel: ObservableObject {
             with: request,
             using: accessToken
         ) { [weak self] data, response, error in
-            guard let self = self else { return }
+            guard let self = self, !self.isFinished else { return }
             if let error = error {
                 os_log("[NISdk] AaniPay — payment request error: %{public}@", log: NISdkLogger.aani, type: .error, error.localizedDescription)
                 self.handlePaymentFailure()
@@ -112,7 +114,7 @@ class AaniViewModel: ObservableObject {
     private func handlePaymentFailure() {
         DispatchQueue.main.async {
             self.onPaymentProcessing(true)
-            self.onCompletion(.failed)
+            self.finish(.failed)
         }
     }
 
@@ -125,6 +127,7 @@ class AaniViewModel: ObservableObject {
     }
 
     func startPolling(accessToken: String, url: String) {
+        guard !isFinished else { return }
         os_log("[NISdk] AaniPay — startPolling url: %{public}@", log: NISdkLogger.aani, type: .info, url)
         DispatchQueue.main.async {
             self.viewType = .timer
@@ -140,9 +143,28 @@ class AaniViewModel: ObservableObject {
 
     func stopPolling(_ status: AaniPaymentStatus) {
         os_log("[NISdk] AaniPay — stopPolling status: %{public}@", log: NISdkLogger.aani, type: .info, String(describing: status))
+        finish(status)
+    }
+
+    /// Ends the flow once: stops polling and the countdown, then reports the status.
+    /// Any later result (for example a poll that was already in flight) is dropped.
+    private func finish(_ status: AaniPaymentStatus) {
+        guard !isFinished else { return }
+        isFinished = true
         cancellable?.cancel()
+        cancellable = nil
         stopTimer()
         onCompletion(status)
+    }
+
+    /// Called when the customer cancels. Stops polling and the countdown without reporting a result,
+    /// so a poll that returns after cancellation cannot complete the flow again.
+    func cancelPayment() {
+        guard !isFinished else { return }
+        isFinished = true
+        cancellable?.cancel()
+        cancellable = nil
+        stopTimer()
     }
 
     private func callAPI(accessToken: String, url: String) {

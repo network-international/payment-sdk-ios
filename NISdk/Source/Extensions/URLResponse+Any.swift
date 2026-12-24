@@ -27,9 +27,7 @@ extension URLResponse {
     
     func isSuccess() -> Bool {
         if let statusCode = self.getStatusCode() {
-            if(statusCode < 200 || statusCode > 299) {
-                return true
-            }
+            return (200...299).contains(statusCode)
         }
         return false
     }

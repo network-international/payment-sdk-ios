@@ -179,9 +179,10 @@ class PaymentViewController: UIViewController {
 
     private func authorizePayment() {
         os_log("[NISdk] authorizePayment — starting", log: NISdkLogger.auth, type: .info)
+        // The authorization code is a credential: log whether it is present, never its value.
         os_log("[NISdk] authorizePayment — authCode: %{public}@, paymentAuthLink: %{public}@, orderLink: %{public}@, payPageLink: %{public}@",
                log: NISdkLogger.auth, type: .debug,
-               order.getAuthCode() ?? "nil",
+               order.getAuthCode() == nil ? "missing" : "present",
                order.orderLinks?.paymentAuthorizationLink ?? "nil",
                order.orderLinks?.orderLink ?? "nil",
                order.orderLinks?.payPageLink ?? "nil")
@@ -387,6 +388,10 @@ class PaymentViewController: UIViewController {
                                 os_log("[NISdk] makeApplePayment — failed to decode payment response: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
                                 completion(PKPaymentAuthorizationResult(status: .failure, errors: nil), nil)
                             }
+                        } else {
+                            // No body (transport error or empty response): still complete the sheet.
+                            os_log("[NISdk] makeApplePayment — no response data", log: NISdkLogger.payment, type: .error)
+                            completion(PKPaymentAuthorizationResult(status: .failure, errors: nil), nil)
                         }
                     })
                 } else {
@@ -441,6 +446,9 @@ class PaymentViewController: UIViewController {
                     os_log("[NISdk] makeCardPayment — failed to decode payment response: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
                     self.handlePaymentResponse(nil)
                 }
+            } else {
+                os_log("[NISdk] makeCardPayment — no response data", log: NISdkLogger.payment, type: .error)
+                self.handlePaymentResponse(nil)
             }
         })
     }

@@ -222,7 +222,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             // Adding this check to prevent multiple requests
             if(!hasInitialisedRequest) {
                 hasInitialisedRequest = true
-                os_log("[NISdk] 3DS v2 — fingerprint phase: loading method URL: %{public}@", log: NISdkLogger.payment, type: .info, threeDSMethodURL)
+                os_log("[NISdk] 3DS v2 — fingerprint phase: loading method URL: %{public}@", log: NISdkLogger.payment, type: .info, maskedAcsUrl(threeDSMethodURL))
                 var request = URLRequest(url: url)
                 request.addValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
                 request.httpMethod = "POST"
@@ -264,10 +264,8 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             challengeRendered = true
             challengeLoadTimer?.invalidate()
         }
-        if let url = webView.url?.absoluteString {
-            if(url.contains("/3ds2/method/notification")) {
-                handleThreeDSTwoStageCompletion()
-            }
+        if isMethodNotificationUrl(webView.url) {
+            handleThreeDSTwoStageCompletion()
         }
     }
 
@@ -359,10 +357,8 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     // Gets called after 3ds is performed and a 302 redirect is received from txn service
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
-        if let url = webView.url?.absoluteString {
-            if(url.contains("/3ds2/method/notification")) {
-                handleThreeDSTwoStageCompletion()
-            }
+        if isMethodNotificationUrl(webView.url) {
+            handleThreeDSTwoStageCompletion()
         }
     }
 
@@ -370,12 +366,10 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
                  decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
 
-        if let url = navigationResponse.response.url?.absoluteString {
-            if url.contains("/3ds2/method/notification") {
-                decisionHandler(.cancel)
-                handleThreeDSTwoStageCompletion()
-                return
-            }
+        if isMethodNotificationUrl(navigationResponse.response.url) {
+            decisionHandler(.cancel)
+            handleThreeDSTwoStageCompletion()
+            return
         }
 
         decisionHandler(.allow)
@@ -436,6 +430,20 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
         decisionHandler(.allow, preferences)
     }
 
+    /// True only when `url` is this payment's 3DS2 method notification endpoint: same scheme,
+    /// host and path as the notification URL in the payment response. A substring match would
+    /// let any page whose URL merely contains the path complete a stage.
+    private func isMethodNotificationUrl(_ url: URL?) -> Bool {
+        guard let url = url,
+              let expectedString = paymentResponse.threeDSMethodNotificationURL,
+              let expected = URL(string: expectedString) else {
+            return false
+        }
+        return url.scheme?.lowercased() == expected.scheme?.lowercased()
+            && url.host?.lowercased() == expected.host?.lowercased()
+            && url.path == expected.path
+    }
+
     func handleThreeDSTwoStageCompletion() {
         if(!fingerPrintCompleted) {
             os_log("[NISdk] 3DS v2 — fingerprint notification received, compInd=Y", log: NISdkLogger.payment, type: .info)
@@ -453,6 +461,18 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
             transactionService.postThreeDSTwoChallengeResponse(for: paymentResponse, using: threeDSTwoChallengeResponseURL) {
                 data, response, error in
+                // A transport error or a non-2xx answer means the challenge result was not recorded.
+                // Report it as an SDK failure instead of a normal completion.
+                if let error = error {
+                    os_log("[NISdk] 3DS v2 — challenge response transport error: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
+                    self.completeOnce(withSDKError: true)
+                    return
+                }
+                guard response?.isSuccess() == true else {
+                    os_log("[NISdk] 3DS v2 — challenge response was not successful", log: NISdkLogger.payment, type: .error)
+                    self.completeOnce(withSDKError: true)
+                    return
+                }
                 os_log("[NISdk] 3DS v2 — challenge response posted", log: NISdkLogger.payment, type: .info)
                 self.completeOnce(withSDKError: false)
             }
@@ -464,6 +484,27 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
         self.frictionlessTimer?.invalidate()
         guard let authenticationsUrl = paymentResponse.paymentLinks?.threeDSTwoAuthenticationURL else {
             os_log("[NISdk] 3DS v2 — missing authentication URL, aborting", log: NISdkLogger.payment, type: .error)
+            self.completeOnce(withSDKError: true)
+            return
+        }
+        // Inputs for the requester-IP and notification URLs. A missing value fails the
+        // challenge through the normal error path instead of trapping.
+        guard let outletId = paymentResponse.outletId,
+              let orderRef = paymentResponse.orderReference,
+              let paymentRef = paymentResponse._id else {
+            os_log("[NISdk] 3DS v2 — missing order references, aborting", log: NISdkLogger.payment, type: .error)
+            self.completeOnce(withSDKError: true)
+            return
+        }
+        let notificationUrl: String
+        if let configuredUrl = paymentResponse.threeDSMethodNotificationURL {
+            notificationUrl = configuredUrl
+        } else if let paymentLink = paymentResponse.paymentLinks?.paymentLink {
+            let notificationUrlPath = "/api/outlets/\(outletId)/orders/\(orderRef)" +
+                "/payments/\(paymentResponse.reference)/3ds2/method/notification"
+            notificationUrl = getNotificationUrl(stringVal: authenticationsUrl, slug: notificationUrlPath, paymentLink: paymentLink)
+        } else {
+            os_log("[NISdk] 3DS v2 — missing notification URL inputs, aborting", log: NISdkLogger.payment, type: .error)
             self.completeOnce(withSDKError: true)
             return
         }
@@ -498,23 +539,15 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
                     self.completeOnce(withSDKError: true)
                     return
                 }
-                var notificationUrl = self.paymentResponse.threeDSMethodNotificationURL
-
                 self.transactionService.getPayerIp(with: self.getIpUrl(
-                    stringVal: self.paymentResponse.paymentLinks!.threeDSTwoAuthenticationURL!,
-                    outletRef: self.paymentResponse.outletId!,
-                    orderRef: self.paymentResponse.orderReference!,
-                    paymentRef: self.paymentResponse._id!,
+                    stringVal: authenticationsUrl,
+                    outletRef: outletId,
+                    orderRef: orderRef,
+                    paymentRef: paymentRef,
                     paypageLink: self.paypageLink),
                                                    using: self.accessToken,
                                                    on: { payerIPData, _, _ in
 
-                    if (notificationUrl == nil) {
-                        let authUrl = self.paymentResponse.paymentLinks!.threeDSTwoAuthenticationURL!
-                        let notificationUrlPath = "/api/outlets/\(self.paymentResponse.outletId!)/orders/\(self.paymentResponse.orderReference!)" +
-                                                                      "/payments/\(self.paymentResponse.reference)/3ds2/method/notification"
-                        notificationUrl = self.getNotificationUrl(stringVal: authenticationsUrl, slug: notificationUrlPath, paymentLink: (self.paymentResponse.paymentLinks?.paymentLink)!)
-                    }
                     // The payer IP is one field of the 3DS2 browser info and does not
                     // authorise anything, so a failed lookup must not fail the payment
                     // — it degrades to a placeholder, as the Android SDK does.
@@ -538,7 +571,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
                     let threeDSAuthenticationsRequest = ThreeDSAuthenticationsRequest()
                         .with(threeDSCompInd: threeDSCompInd)
                         .with(browserInfo: browserInfo)
-                        .with(notificationUrl: notificationUrl!)
+                        .with(notificationUrl: notificationUrl)
                     self.postAuthentications(
                         threeDSAuthenticationsRequest: threeDSAuthenticationsRequest,
                         authenticationsUrl: authenticationsUrl)
@@ -551,7 +584,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     func postAuthentications(threeDSAuthenticationsRequest: ThreeDSAuthenticationsRequest, authenticationsUrl: String) {
-        os_log("[NISdk] 3DS v2 — postAuthentications → %{public}@", log: NISdkLogger.payment, type: .info, authenticationsUrl)
+        os_log("[NISdk] 3DS v2 — postAuthentications → %{public}@", log: NISdkLogger.payment, type: .info, maskedAcsUrl(authenticationsUrl))
         self.transactionService.postThreeDSAuthentications(
             for: self.paymentResponse,
             with: threeDSAuthenticationsRequest,
@@ -638,7 +671,7 @@ extension ThreeDSTwoViewController {
 
         let slug = "/api/outlets/\(outletRef)/orders/\(orderRef)/payments/\(cleanPaymentRef)/3ds2/requester-ip"
         let ipUrl = "https://\(urlHost)\(slug)"
-        os_log("[NISdk] 3DS v2 — requester-ip URL resolved: %{public}@", log: NISdkLogger.payment, type: .info, ipUrl)
+        os_log("[NISdk] 3DS v2 — requester-ip URL resolved: %{public}@", log: NISdkLogger.payment, type: .info, maskedAcsUrl(ipUrl))
         return ipUrl
     }
 
