@@ -53,6 +53,19 @@ class Pan {
 }
 
 extension Pan {
+    /// Masked form of a card number for display. Keeps only digits, shows at most the first 6
+    /// and the last 4, and masks everything between. Numbers of 10 digits or fewer show only the last 4.
+    static func maskedForDisplay(_ pan: String) -> String {
+        let digits = Array(pan.filter { $0.isNumber })
+        let count = digits.count
+        let leading = count > 10 ? 6 : 0
+        let trailing = min(4, count)
+        let maskedCount = count - leading - trailing
+        let head = String(digits[0..<leading])
+        let tail = String(digits[(count - trailing)..<count])
+        return head + String(repeating: "*", count: maskedCount) + tail
+    }
+
     func getPatternFor(cardType: CardProvider) -> String {
         switch cardType  {
         case .mada: return #"^(446404|440795|440647|421141|474491|588845|457997|457865|468540|468541|468542|468543|417633|446393|636120|410621|409201|403024|458456|462220|455708|484783|455036|486094|486095|486096|504300|440533|489318|489319|445564|410685|406996|432328|428671|428672|428673|446672|543357|434107|412565|431361|604906|521076|588850|529415|535825|543085|524130|554180|549760|516138|515079|555610|524514|529741|537767|535989|536023|513213|520058|558563|422817|422818|422819|410834|428331|483010|483011|483012|406136|419593|439954|407520|530060|531196|420132|442463|524940|492464|442429)\d{10}|(968208|968201|968205|968203|968211|968206|968202|968209|968204|968207|968212)\d{9}|(45488707|40177800|40719700|40739500|45501701|49098000|40545400|49098001|40728100|22337902|22337986|53973776|52166100|22402030|42222200|45488713)\d{8}$"#
