@@ -122,12 +122,13 @@ class ThreeDSViewController: UIViewController, WKNavigationDelegate {
         }
     }
 
-    /// True when `url` is https and shares scheme and host with the 3DS term URL.
+    /// True when `url` is https and matches the 3DS term URL on scheme, host and path.
     private func isFromTermUrlOrigin(_ url: URL?) -> Bool {
         guard let url = url, let expected = URL(string: threeDSTermURL) else { return false }
         return url.scheme?.lowercased() == "https"
             && expected.scheme?.lowercased() == "https"
             && url.host?.lowercased() == expected.host?.lowercased()
+            && url.path == expected.path
     }
 
     // Gets called when the 3ds page fails to load
