@@ -430,12 +430,30 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
         decisionHandler(.allow, preferences)
     }
 
+    /// The notification URL used for this payment: the one derived from the 3DS method data, or,
+    /// when the response has no method URL, the one built from the order references and sent to the
+    /// gateway as `notificationUrl` in the authentication request.
+    private var expectedNotificationUrl: String? {
+        if let configuredUrl = paymentResponse.threeDSMethodNotificationURL {
+            return configuredUrl
+        }
+        guard let outletId = paymentResponse.outletId,
+              let orderRef = paymentResponse.orderReference,
+              let authenticationsUrl = paymentResponse.paymentLinks?.threeDSTwoAuthenticationURL,
+              let paymentLink = paymentResponse.paymentLinks?.paymentLink else {
+            return nil
+        }
+        let path = "/api/outlets/\(outletId)/orders/\(orderRef)" +
+            "/payments/\(paymentResponse.reference)/3ds2/method/notification"
+        return getNotificationUrl(stringVal: authenticationsUrl, slug: path, paymentLink: paymentLink)
+    }
+
     /// True only when `url` is this payment's 3DS2 method notification endpoint: same scheme,
-    /// host and path as the notification URL in the payment response. A substring match would
-    /// let any page whose URL merely contains the path complete a stage.
-    private func isMethodNotificationUrl(_ url: URL?) -> Bool {
+    /// host and path as the expected notification URL. A substring match would let any page
+    /// whose URL merely contains the path complete a stage.
+    func isMethodNotificationUrl(_ url: URL?) -> Bool {
         guard let url = url,
-              let expectedString = paymentResponse.threeDSMethodNotificationURL,
+              let expectedString = expectedNotificationUrl,
               let expected = URL(string: expectedString) else {
             return false
         }
@@ -496,14 +514,7 @@ class ThreeDSTwoViewController: UIViewController, WKNavigationDelegate, WKUIDele
             self.completeOnce(withSDKError: true)
             return
         }
-        let notificationUrl: String
-        if let configuredUrl = paymentResponse.threeDSMethodNotificationURL {
-            notificationUrl = configuredUrl
-        } else if let paymentLink = paymentResponse.paymentLinks?.paymentLink {
-            let notificationUrlPath = "/api/outlets/\(outletId)/orders/\(orderRef)" +
-                "/payments/\(paymentResponse.reference)/3ds2/method/notification"
-            notificationUrl = getNotificationUrl(stringVal: authenticationsUrl, slug: notificationUrlPath, paymentLink: paymentLink)
-        } else {
+        guard let notificationUrl = expectedNotificationUrl else {
             os_log("[NISdk] 3DS v2 — missing notification URL inputs, aborting", log: NISdkLogger.payment, type: .error)
             self.completeOnce(withSDKError: true)
             return
