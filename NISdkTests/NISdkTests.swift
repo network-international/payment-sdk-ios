@@ -113,6 +113,47 @@ final class SecurityFixTests: XCTestCase {
     }
 }
 
+// MARK: - DC-3983: 3DS2 method notification is matched by scheme, host and path
+
+final class ThreeDSNotificationMatchTests: XCTestCase {
+
+    private let path = "/api/outlets/o1/orders/r1/payments/p1/3ds2/method/notification"
+
+    func testMatchesOnlyTheNotificationEndpointWhenMethodUrlPresent() throws {
+        try assertMatching(methodURL: "https://acs.example.test/method")
+    }
+
+    func testMatchesTheConstructedEndpointWhenMethodUrlAbsent() throws {
+        try assertMatching(methodURL: nil)
+    }
+
+    private func assertMatching(methodURL: String?, file: StaticString = #filePath, line: UInt = #line) throws {
+        var json: [String: Any] = [
+            "state": "AWAIT_3DS", "reference": "p1", "outletId": "o1", "orderReference": "r1",
+            "_links": [
+                "self": ["href": "https://pay.example.test/api/outlets/o1/orders/r1/payments/p1"],
+                "cnp:3ds2-authentication": ["href": "https://api.example.test/3ds2/authentications"]
+            ]
+        ]
+        if let methodURL = methodURL {
+            json["3ds2"] = ["threeDSMethodURL": methodURL]
+        }
+        let response = try JSONDecoder().decode(PaymentResponse.self,
+                                                from: JSONSerialization.data(withJSONObject: json))
+        let sut = ThreeDSTwoViewController(with: response, accessToken: "t",
+                                           transactionService: TransactionServiceAdapter(),
+                                           completion: { _ in })
+
+        XCTAssertTrue(sut.isMethodNotificationUrl(URL(string: "https://pay.example.test\(path)")), file: file, line: line)
+        XCTAssertTrue(sut.isMethodNotificationUrl(URL(string: "https://pay.example.test\(path)?x=1")), file: file, line: line)
+        XCTAssertFalse(sut.isMethodNotificationUrl(URL(string: "https://evil.example.test\(path)")), file: file, line: line)
+        XCTAssertFalse(sut.isMethodNotificationUrl(URL(string: "http://pay.example.test\(path)")), file: file, line: line)
+        XCTAssertFalse(sut.isMethodNotificationUrl(URL(string: "https://pay.example.test/x\(path)")), file: file, line: line)
+        XCTAssertFalse(sut.isMethodNotificationUrl(URL(string: "https://pay.example.test/?u=\(path)")), file: file, line: line)
+        XCTAssertFalse(sut.isMethodNotificationUrl(nil), file: file, line: line)
+    }
+}
+
 // MARK: - DC-3979: only the challenged payment decides the result
 
 final class PaymentStateConfirmerTests: XCTestCase {

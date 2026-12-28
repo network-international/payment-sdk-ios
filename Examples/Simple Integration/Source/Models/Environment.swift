@@ -169,8 +169,19 @@ struct Environment: Codable {
         }
     }
     
+    /// API keys by environment id, held in memory for the life of the process only.
+    private static var sessionApiKeys: [String: String] = [:]
+
+    /// Copy with a different API key; every other field, including the id, is unchanged.
+    private func withApiKey(_ key: String) -> Environment {
+        Environment(id: id, type: type, name: name, apiKey: key, outletReference: outletReference, realm: realm)
+    }
+
     static func saveEnvironments(environments: [Environment]) {
         let jsonEncoder = JSONEncoder()
+        for environment in environments where !environment.apiKey.isEmpty {
+            sessionApiKeys[environment.id] = environment.apiKey
+        }
         // Merchant API keys are never written to device storage; they must be re-entered after a restart.
         if let encodedData = try? jsonEncoder.encode(environments.map { $0.redactedForStorage() }) {
             UserDefaults.standard.set(encodedData, forKey: KEY_SAVED_ENVIRONMENTS)
@@ -191,7 +202,9 @@ struct Environment: Codable {
     static func getEnvironments() -> [Environment] {
         if let data = UserDefaults.standard.data(forKey: KEY_SAVED_ENVIRONMENTS) {
             do {
-                return try JSONDecoder().decode([Environment].self, from: data)
+                return try JSONDecoder().decode([Environment].self, from: data).map { stored in
+                    sessionApiKeys[stored.id].map { stored.withApiKey($0) } ?? stored
+                }
             } catch _ {
                 return []
             }

@@ -100,7 +100,7 @@ class StoreFrontViewController:
         
         view.addSubview(collectionView!)
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: gearButton)
-        guard let data = UserDefaults.standard.data(forKey: "SavedCard") else {
+        guard let data = SavedCardKeychain.load() else {
             return
         }
         do {
@@ -195,7 +195,7 @@ class StoreFrontViewController:
                     do {
                         let json = try JSONEncoder().encode(savedCard)
                         self.savedCard = savedCard
-                        UserDefaults.standard.set(json, forKey: "SavedCard")
+                        SavedCardKeychain.save(json)
                     } catch {
                         print("Error parsing JSON: \(error)")
                     }
@@ -437,5 +437,43 @@ extension StoreFrontViewController: AaniPaymentDelegate {
         case .invalidRequest:
             showAlertWith(title: "Error", message: "InValid Request")
         }
+    }
+}
+
+/// Keeps the saved card (which carries a reusable card token) in the Keychain, readable only
+/// while this device is unlocked and never copied to backups or another device.
+enum SavedCardKeychain {
+    private static let legacyDefaultsKey = "SavedCard"
+
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "SimpleIntegration") + ".savedCard",
+            kSecAttrAccount as String: "savedCard"
+        ]
+    }
+
+    static func save(_ data: Data) {
+        SecItemDelete(query as CFDictionary)
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(item as CFDictionary, nil)
+        if status != errSecSuccess {
+            print("Saved card was not stored in the Keychain: \(status)")
+        }
+    }
+
+    static func load() -> Data? {
+        // Earlier builds stored the card in UserDefaults; remove that copy.
+        UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+        var search = query
+        search[kSecReturnData as String] = true
+        search[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        guard SecItemCopyMatching(search as CFDictionary, &result) == errSecSuccess else {
+            return nil
+        }
+        return result as? Data
     }
 }
