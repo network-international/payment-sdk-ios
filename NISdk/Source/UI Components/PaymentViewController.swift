@@ -48,6 +48,8 @@ class PaymentViewController: UIViewController {
     /// result wins and any later one is dropped. Read and written only on the main queue,
     /// inside finishPaymentAndClosePaymentViewController.
     private var hasFinishedPayment = false
+    /// Reference of the payment that is in a 3DS challenge.
+    private var challengedPaymentReference = ""
     // Max time to wait for the background authorization token AFTER the user authorizes
     // the Apple Pay sheet, before failing the sheet rather than hanging on the much
     // longer default URLSession timeout.
@@ -603,6 +605,7 @@ class PaymentViewController: UIViewController {
     }
 
     private func initiateThreeDS(with paymentRepsonse: PaymentResponse) {
+        challengedPaymentReference = paymentRepsonse.reference
         if let acsUrl = paymentRepsonse.threeDSConfig?.acsUrl,
            let acsPaReq = paymentRepsonse.threeDSConfig?.acsPaReq,
            let acsMd = paymentRepsonse.threeDSConfig?.acsMd,
@@ -637,49 +640,46 @@ class PaymentViewController: UIViewController {
             self?.handlePaymentResponse(nil)
             return
         }
-        self?.transactionService.getOrder(for: (self?.order.orderLinks?.orderLink)!, using: self!.accessToken!, with:
-                                                { (data, response, error) in
-            if let data = data {
-                do {
-                    let orderResponse: OrderResponse = try JSONDecoder().decode(OrderResponse.self, from: data)
-                    if let state = orderResponse.embeddedData?.payment?.first?.state {
-                        if state == "AWAITING_PARTIAL_AUTH_APPROVAL" {
-                            DispatchQueue.main.async {
-                                do {
-                                    self?.initiatePartialAuth(partialAuthArgs: try orderResponse.toPartialAuthArgs(accessToken: self?.accessToken))
-                                } catch {
-                                    self?.finishPaymentAndClosePaymentViewController(with: .PaymentFailed, and: nil, and: nil)
-                                }
-                            }
-                            return
-                        }
-                    }
-                    var successfulPayments: [PaymentResponse] = []
-                    var awaitThreedsPayments: [PaymentResponse] = []
-                    if let paymentResponses = orderResponse.embeddedData?.payment {
-                        successfulPayments = paymentResponses.filter({ (paymentAttempt: PaymentResponse) -> Bool in
-                            return paymentAttempt.state == "CAPTURED" || paymentAttempt.state == "AUTHORISED" || paymentAttempt.state == "PURCHASED" || paymentAttempt.state == "VERIFIED" || paymentAttempt.state == "POST_AUTH_REVIEW"
-                        })
+        DispatchQueue.main.async {
+            self?.confirmChallengedPayment()
+        }
+    }
 
-                        awaitThreedsPayments = paymentResponses.filter({ (paymentAttempt: PaymentResponse) -> Bool in
-                            return paymentAttempt.state == "AWAIT_3DS"
-                        })
-                    }
-
-                    if(successfulPayments.count > 0) {
-                        self?.handlePaymentResponse(successfulPayments[0])
-                    } else if(awaitThreedsPayments.count > 0) {
-                        // we are still waiting for 3ds to complete
-                        return
-                    } else {
-                        self?.handlePaymentResponse(nil)
-                    }
-                } catch let error {
-                    os_log("[NISdk] onThreeDSCompletion — failed to decode order response: %{public}@", log: NISdkLogger.payment, type: .error, error.localizedDescription)
-                    self?.handlePaymentResponse(nil)
-                }
+    /// Reports the result of the payment that was challenged, and of no other attempt on the order.
+    private func confirmChallengedPayment() {
+        guard let orderLink = order.orderLinks?.orderLink, let accessToken = accessToken else {
+            handlePaymentResponse(nil)
+            return
+        }
+        let transactionService = self.transactionService
+        let reference = challengedPaymentReference
+        let confirmer = PaymentStateConfirmer { completion in
+            transactionService.getOrder(for: orderLink, using: accessToken, with: { data, _, _ in
+                completion(data.flatMap { try? JSONDecoder().decode(OrderResponse.self, from: $0) })
+            })
+        }
+        isModalInPresentation = true
+        transition(to: .authorizing)
+        confirmer.confirm(paymentReference: reference) { [weak self] orderResponse, payment in
+            guard let self = self else { return }
+            self.isModalInPresentation = false
+            guard let orderResponse = orderResponse, let payment = payment else {
+                os_log("[NISdk] confirmChallengedPayment — payment status unknown", log: NISdkLogger.payment, type: .error)
+                self.cardPaymentDelegate?.threeDSChallengeDidFail?(withErrorCode: PaymentStateConfirmer.unknownStatusErrorCode)
+                self.handlePaymentResponse(nil)
+                return
             }
-        })
+            if payment.state == "AWAITING_PARTIAL_AUTH_APPROVAL" {
+                do {
+                    self.initiatePartialAuth(partialAuthArgs: try orderResponse.toPartialAuthArgs(
+                        accessToken: accessToken, paymentReference: reference))
+                } catch {
+                    self.finishPaymentAndClosePaymentViewController(with: .PaymentFailed, and: nil, and: nil)
+                }
+                return
+            }
+            self.handlePaymentResponse(payment)
+        }
     }
 
     // This is called when payment is done(fail or success) with 3ds(fail or success) or without 3ds

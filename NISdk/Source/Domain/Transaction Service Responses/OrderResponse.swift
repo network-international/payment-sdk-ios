@@ -123,8 +123,11 @@ import Foundation
 }
 
 extension OrderResponse {
-    internal func toPartialAuthArgs(accessToken: String?) throws -> PartialAuthArgs {
-        guard let payment = embeddedData?.payment?.first else {
+    internal func toPartialAuthArgs(accessToken: String?, paymentReference: String? = nil) throws -> PartialAuthArgs {
+        let payments = embeddedData?.payment
+        let selected = paymentReference == nil ? payments?.first
+            : payments?.first(where: { $0.reference == paymentReference })
+        guard let payment = selected else {
             throw NSError(domain: "argument payments missing", code: 99)
         }
         guard let partialAmount = payment.authResponse?.partialAmount else {
@@ -160,5 +163,62 @@ extension OrderResponse {
             issuingOrg: payment.paymentMethod?.issuingOrg,
             accessToken: token
         )
+    }
+}
+
+/// Reads the order until one specific payment reaches a settled state, for a limited time.
+final class PaymentStateConfirmer {
+    static let unknownStatusErrorCode = "PAYMENT_STATUS_UNKNOWN"
+    private static let unsettledStates: Set<String> = ["PENDING", "AWAIT_3DS"]
+
+    private let timeout: TimeInterval
+    private let interval: TimeInterval
+    private let fetch: (@escaping (OrderResponse?) -> Void) -> Void
+    private var completion: ((OrderResponse?, PaymentResponse?) -> Void)?
+
+    init(timeout: TimeInterval = 30, interval: TimeInterval = 3,
+         fetch: @escaping (@escaping (OrderResponse?) -> Void) -> Void) {
+        self.timeout = timeout
+        self.interval = interval
+        self.fetch = fetch
+    }
+
+    static func isSettled(_ state: String) -> Bool {
+        return !unsettledStates.contains(state)
+    }
+
+    /// Calls `completion` once, on the main queue. The payment is nil when no settled state was
+    /// seen within the time limit, which means the result is unknown.
+    func confirm(paymentReference: String,
+                 completion: @escaping (OrderResponse?, PaymentResponse?) -> Void) {
+        DispatchQueue.main.async {
+            self.completion = completion
+            DispatchQueue.main.asyncAfter(deadline: .now() + self.timeout) {
+                self.finish(nil, nil)
+            }
+            self.check(paymentReference)
+        }
+    }
+
+    private func check(_ paymentReference: String) {
+        guard completion != nil else { return }
+        fetch { order in
+            DispatchQueue.main.async {
+                let payment = order?.embeddedData?.payment?.first { $0.reference == paymentReference }
+                if !paymentReference.isEmpty, let payment = payment, Self.isSettled(payment.state) {
+                    self.finish(order, payment)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + self.interval) {
+                        self.check(paymentReference)
+                    }
+                }
+            }
+        }
+    }
+
+    private func finish(_ order: OrderResponse?, _ payment: PaymentResponse?) {
+        let pending = completion
+        completion = nil
+        pending?(order, payment)
     }
 }

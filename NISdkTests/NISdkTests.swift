@@ -112,3 +112,40 @@ final class SecurityFixTests: XCTestCase {
                         statusCode: status, httpVersion: nil, headerFields: nil)!
     }
 }
+
+// MARK: - DC-3979: only the challenged payment decides the result
+
+final class PaymentStateConfirmerTests: XCTestCase {
+
+    private func order(_ payments: [(String, String)]) throws -> OrderResponse {
+        let json: [String: Any] = ["type": "SINGLE", "action": "SALE",
+                                   "_embedded": ["payment": payments.map { ["reference": $0.0, "state": $0.1] }]]
+        return try JSONDecoder().decode(OrderResponse.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func confirm(_ response: OrderResponse?, reference: String) -> PaymentResponse? {
+        let done = expectation(description: "confirmed")
+        var result: PaymentResponse?
+        PaymentStateConfirmer(timeout: 0.3, interval: 0.05) { $0(response) }
+            .confirm(paymentReference: reference) { _, payment in
+                result = payment
+                done.fulfill()
+            }
+        wait(for: [done], timeout: 3)
+        return result
+    }
+
+    func testAnotherAttemptsSuccessIsNotReported() throws {
+        let response = try order([("earlier", "CAPTURED"), ("current", "FAILED")])
+        XCTAssertEqual(confirm(response, reference: "current")?.state, "FAILED")
+    }
+
+    func testPendingPaymentIsUnknownAfterTheTimeLimit() throws {
+        XCTAssertNil(confirm(try order([("current", "PENDING")]), reference: "current"))
+    }
+
+    func testMissingOrderOrPaymentIsUnknown() throws {
+        XCTAssertNil(confirm(nil, reference: "current"))
+        XCTAssertNil(confirm(try order([("other", "CAPTURED")]), reference: "current"))
+    }
+}
